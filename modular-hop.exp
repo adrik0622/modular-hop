@@ -1,0 +1,75 @@
+#!/usr/bin/expect -f
+
+set timeout 20
+set elevate_to_root 0
+
+# Parse arguments
+if {[llength $argv] < 1} {
+    send_user "Usage: $argv0 <destination> \[-r\]\n"
+    exit 1
+}
+
+set destination [lindex $argv 0]
+
+# Check for root flag
+if {[llength $argv] > 1} {
+    if {[lindex $argv 1] eq "-r"} {
+        set elevate_to_root 1
+    }
+}
+
+# Get password
+stty -echo
+send_user -- "Password: "
+expect_user -re "(.*)\n"
+stty echo
+send_user "\n"
+set password $expect_out(1,string)
+
+# Start SSH
+spawn ssh $destination
+
+expect {
+    "assword:" {
+        send "$password\r"
+        exp_continue
+    }
+    "Permission denied" {
+        send_user "Permission denied. Wrong password?\n"
+        exit 1
+    }
+    -re "\\\$ $" {  ;# Regular user prompt
+        send_user "Reached destination as regular user\n"
+        send "\r"
+    }
+    -re "# $" {     ;# Root prompt
+        send_user "Reached destination as root user\n"
+        set already_root 1
+    }
+    timeout {
+        send_user "Connection timed out\n"
+        exit 1
+    }
+}
+
+# Elevate to root if requested and not already root
+if {$elevate_to_root && ![info exists already_root]} {
+    send "sudo -i\r"
+    expect {
+        "assword for" {
+            send "$password\r"
+            exp_continue
+        }
+        -re "# $" {
+            send_user "Successfully elevated to root\n"
+            send "\r"
+        }
+        timeout {
+            send_user "Timeout during sudo elevation\n"
+            exit 1
+        }
+    }
+}
+
+# Return control to user
+interact
